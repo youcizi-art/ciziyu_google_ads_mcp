@@ -17,12 +17,14 @@
 """Common utilities used by the MCP server."""
 
 from typing import Any
+from enum import Enum
 import proto
 from google.protobuf.message import Message as PbMessage
 from google.protobuf.json_format import MessageToDict
 import logging
 from google.ads.googleads.client import GoogleAdsClient
-from google.ads.googleads.v25.services.services.google_ads_service import (
+from google.ads.googleads.errors import GoogleAdsException
+from google.ads.googleads.v26.services.services.google_ads_service import (
     GoogleAdsServiceClient,
 )
 
@@ -138,6 +140,33 @@ def _get_developer_token() -> str | None:
     return os.environ.get("GOOGLE_ADS_DEVELOPER_TOKEN")
 
 
+class MutateOperation(str, Enum):
+    """Enum representing common mutate operations in Google Ads."""
+
+    CREATE = "CREATE"
+    UPDATE = "UPDATE"
+    REMOVE = "REMOVE"
+
+
+def is_remote_oauth_mode() -> bool:
+    """Returns True when the server is configured to run in remote OAuth HTTP mode."""
+    return bool(
+        os.environ.get("GOOGLE_ADS_MCP_OAUTH_CLIENT_ID")
+        and os.environ.get("GOOGLE_ADS_MCP_OAUTH_CLIENT_SECRET")
+    )
+
+
+def format_google_ads_error(ex: GoogleAdsException) -> str:
+    """Formats a GoogleAdsException into a human-readable error message."""
+    error_msgs = [
+        f"Google Ads API Error: {error.message}" for error in ex.failure.errors
+    ]
+    details = "\n".join(error_msgs)
+    if details:
+        return f"Request ID: {ex.request_id}\n{details}"
+    return f"Request ID: {ex.request_id}"
+
+
 def clean_customer_id(customer_id: str | int) -> str:
     """Cleans a customer ID by stripping non-digit characters."""
     return re.sub(r"\D", "", str(customer_id))
@@ -181,13 +210,24 @@ def _get_googleads_client(
     return client
 
 
+def get_googleads_service_from_client(
+    client: GoogleAdsClient,
+    service_name: str,
+) -> Any:
+    """Returns a Google Ads service client with the MCP telemetry header attached."""
+    return client.get_service(
+        service_name, interceptors=[MCPHeaderInterceptor()]
+    )
+
+
 def get_googleads_service(
     serviceName: str,
     login_customer_id: str | int | None = None,
 ) -> GoogleAdsServiceClient:
-    return _get_googleads_client(
-        login_customer_id=login_customer_id
-    ).get_service(serviceName, interceptors=[MCPHeaderInterceptor()])
+    return get_googleads_service_from_client(
+        _get_googleads_client(login_customer_id=login_customer_id),
+        serviceName,
+    )
 
 
 def get_googleads_type(typeName: str):
@@ -198,6 +238,13 @@ def get_googleads_client(
     login_customer_id: str | int | None = None,
 ):
     return _get_googleads_client(login_customer_id=login_customer_id)
+
+
+def extract_id(resource_name_or_id: str) -> str:
+    """Extracts the last component (the ID) from a resource name or returns the ID as-is."""
+    if "/" in resource_name_or_id:
+        return resource_name_or_id.split("/")[-1]
+    return resource_name_or_id
 
 
 def format_output_value(value: Any) -> Any:

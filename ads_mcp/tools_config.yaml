@@ -11,3 +11,4 @@ namespaces:
   keywords: true
   optimizer: true
   assets: true
+  upload_video: true
